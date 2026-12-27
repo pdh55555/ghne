@@ -8,30 +8,94 @@
 <title>건후네</title>
 <style>
   html, body { margin:0; height:100%; background:#fff; overflow:hidden; }
-  iframe { position:fixed; inset:0; width:100%; height:100%; border:0; }
+  iframe.f { position:fixed; inset:0; width:100%; height:100%; border:0; visibility:hidden; pointer-events:none; }
+  iframe.f.on { visibility:visible; pointer-events:auto; z-index:1; }
   #tip { position:fixed; left:0; right:0; bottom:0; padding:10px 14px; font:14px/1.4 system-ui,"Malgun Gothic",sans-serif; background:#fef3c7; color:#92400e; display:none; z-index:2; }
   #tip a { color:#1d4ed8; }
 </style>
 </head>
 <body>
-<!-- 건후네 껍데기: 구글 앱을 이 페이지 안(iframe)에 띄우면 '이 애플리케이션은 Google Apps Script 사용자가 만들었습니다' 줄이 나오지 않는다.
-     이 페이지는 아이 정보·키를 갖지 않는다. 주소 뒤의 ?v=…·#isbns=… 만 앱으로 넘긴다. 앱이 shell=1 을 보면 링크를 이 주소로 바꿔 껍데기 안에 머문다 -->
-<iframe id="app" title="건후네" allow="clipboard-write"></iframe>
+<!-- 건후네 껍데기 v2(2026-12-27)
+     ① 구글 앱을 이 페이지 안(iframe)에 띄우면 'Google Apps Script 사용자가 만들었습니다' 줄이 나오지 않는다.
+     ② 홈·하루·통계를 각각 띄워 둔 채 보이는 것만 바꾼다 → 화면 이동 때 구글 페이지를 다시 열지 않아 바로 바뀜.
+        처음 화면이 뜨면 나머지 화면을 뒤에서 미리 띄워 둠. 앱 안 링크는 앱이 'nav'로 알려 옴, 다시 보여 줄 땐 'show'를 보냄.
+     이 페이지는 아이 정보·키를 갖지 않는다. 주소 뒤의 ?v=…·#isbns=… 만 앱으로 넘긴다 -->
 <div id="tip">화면이 안 나오면 구글 로그인이 필요합니다. <a id="direct" target="_top">구글 주소로 바로 열기</a>(로그인 뒤 이 주소로 다시 오면 됩니다)</div>
 <script>
 const EXEC = 'https://script.google.com/macros/s/AKfycbyh9qmgMaYyYtA18YbDNgxhcak55UqAgCHeR2fl6-SgEvnyXE8buEkqS-p4Ts8IK1dT4g/exec';
-const p = new URLSearchParams(location.search);
-p.delete('shell');
-const q = p.toString();
-const hash = /^#isbns=[0-9,]+$/.test(location.hash) ? location.hash : '';   // 스캐너에서 돌아올 때만 넘김
-document.getElementById('app').src = EXEC + '?' + (q ? q + '&' : '') + 'shell=1' + hash;
-document.getElementById('direct').href = EXEC + (q ? '?' + q : '');
-if (hash) history.replaceState(null, '', location.pathname + location.search);   // 새로 고침해도 같은 책을 다시 넣지 않게
-// 로그인이 풀려 구글이 iframe 안 표시를 거부하면 빈 화면이 됨 → 8초 안에 앱이 '떴음'(ghne-ok)을 안 보내면 안내
-let up = false;
+const APP = /\.googleusercontent\.com$/;   // 앱 화면이 도는 곳(구글)
+const OLD = 6 * 3600e3;                    // 이보다 오래 띄워 둔 화면은 다시 엶(날짜가 바뀌어도 다시 엶)
+const HASH = /^#isbns=[0-9,]+$/.test(location.hash) ? location.hash : '';   // 스캐너에서 돌아올 때만 넘김
+
+const clean = (qs) => { const p = new URLSearchParams(qs); p.delete('shell'); return p.toString(); };
+const kindOf = (qs) => {
+  const p = new URLSearchParams(qs), v = p.get('v') || '';
+  if (v === 'stats' || v === 'pc' || v === 'print') return v;
+  if (v === 'day' || p.get('d') || p.get('open')) return 'day';
+  return 'home';
+};
+const today = () => new Date().toLocaleDateString('sv-SE');
+const F = {};   // 화면 종류 → { el, win(앱 창), pend(뜨면 보낼 show), at, day }
+let up = false, preT = 0;
+
+function make(kind, qs, hash) {
+  const el = document.createElement('iframe');
+  el.className = 'f'; el.title = '건후네'; el.allow = 'clipboard-write';
+  el.src = EXEC + '?' + (qs ? qs + '&' : '') + 'shell=1' + (hash || '');
+  document.body.appendChild(el);
+  return (F[kind] = { el, win: null, pend: null, at: Date.now(), day: today() });
+}
+function go(qs, via) {   // via: first(처음) · link(앱 안 링크) · back(뒤로)
+  const kind = kindOf(qs);
+  let f = F[kind];
+  if (f && (kind === 'print' || f.day !== today() || Date.now() - f.at > OLD)) { f.el.remove(); delete F[kind]; f = null; }
+  if (!f) f = make(kind, qs, via === 'first' ? HASH : '');   // 새로 열 때는 주소에 담아 보냄(앱이 처음부터 그 화면으로)
+  else {
+    const m = { ghne: 'show', q: Object.fromEntries(new URLSearchParams(qs)), via };
+    if (f.win) f.win.postMessage(m, '*'); else f.pend = m;   // 아직 뜨는 중이면 뜬 뒤에
+  }
+  Object.keys(F).forEach((k) => F[k].el.classList.toggle('on', k === kind));
+  try { f.el.focus(); } catch (e) { /* 초점 */ }
+  document.getElementById('direct').href = EXEC + (qs ? '?' + qs : '');
+}
+function frameOf(w) {   // 알림을 보낸 앱 창이 어느 화면(iframe) 안인지(구글은 iframe 안에 iframe을 두 겹 더 둠)
+  for (const k of Object.keys(F)) {
+    let x = w;
+    for (let i = 0; i < 6 && x; i++) { if (x === F[k].el.contentWindow) return F[k]; if (x === x.parent) break; x = x.parent; }
+  }
+  return null;
+}
+function preloadSoon() {   // 지금 화면이 뜬 뒤 쉬는 동안 홈·하루·통계 중 아직 없는 화면을 하나씩 뒤에서 띄워 둠
+  clearTimeout(preT);
+  preT = setTimeout(() => {
+    const k = ['home', 'day', 'stats'].find((x) => !F[x]);
+    if (k) make(k, k === 'home' ? '' : 'v=' + k);
+  }, 1500);
+}
 window.addEventListener('message', (e) => {
-  if (e.data === 'ghne-ok' && /\.googleusercontent\.com$/.test(e.origin)) { up = true; document.getElementById('tip').style.display = 'none'; }
+  if (!APP.test(e.origin)) return;
+  const f = frameOf(e.source);
+  if (e.data === 'ghne-ok') {
+    up = true; document.getElementById('tip').style.display = 'none';
+    if (f) { f.win = e.source; if (f.pend) { e.source.postMessage(f.pend, '*'); f.pend = null; } }
+    preloadSoon();
+    return;
+  }
+  const d = e.data || {};
+  if (d.ghne === 'nav' && typeof d.url === 'string') {
+    let u; try { u = new URL(d.url); } catch (er) { return; }
+    if (u.origin !== location.origin) return;
+    const qs = clean(u.search.slice(1));
+    history.pushState({ ghne: 1, qs }, '', location.pathname + (qs ? '?' + qs : ''));
+    go(qs, 'link');
+  }
 });
+window.addEventListener('popstate', (e) => { const st = e.state; if (st && st.ghne) go(st.qs, 'back'); });
+
+const first = clean(location.search.slice(1));
+history.replaceState({ ghne: 1, qs: first }, '', location.pathname + (first ? '?' + first : ''));   // #isbns는 지움(새로 고침해도 같은 책을 다시 넣지 않게)
+go(first, 'first');
+// 로그인이 풀려 구글이 iframe 안 표시를 거부하면 빈 화면이 됨 → 8초 안에 앱이 '떴음'(ghne-ok)을 안 보내면 안내
 setTimeout(() => { if (!up) document.getElementById('tip').style.display = 'block'; }, 8000);
 </script>
 </body>
