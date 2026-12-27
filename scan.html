@@ -1,0 +1,326 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>바코드 연속 스캔 v18</title>
+<style>
+  :root { --ink:#111827; --sub:#6b7280; --pri:#2563eb; --ok:#15803d; }
+  * { box-sizing:border-box; }
+  html, body { margin:0; height:100%; background:#000; color:#fff; font:16px/1.4 system-ui,-apple-system,"Malgun Gothic",sans-serif; }
+  #wrap { position:relative; height:62vh; overflow:hidden; }
+  video { width:100%; height:100%; object-fit:cover; }
+  #aim { position:absolute; left:10%; right:10%; top:38%; height:24%; border:3px solid rgba(255,255,255,.85); border-radius:12px; }
+  #flash { position:absolute; inset:0; background:rgba(21,128,61,.35); display:none; }
+  #freeze { position:absolute; inset:0; width:100%; height:100%; object-fit:cover; display:none; }
+  #vib { border:1px solid #d1d5db; background:#fff; border-radius:16px; padding:5px 10px; font-size:13px; color:#374151; }
+  #vib.on { background:#ecfdf5; border-color:#15803d; color:#15803d; }
+  #panel { background:#fff; color:var(--ink); height:38vh; display:flex; flex-direction:column; }
+  #top { display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-bottom:1px solid #e5e7eb; }
+  #count { font-size:20px; font-weight:700; }
+  #list { flex:1; overflow:auto; margin:0; padding:4px 16px; list-style:none; font-size:15px; }
+  #list li { padding:6px 0; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; }
+  #list button { border:0; background:none; color:#b91c1c; font-size:15px; }
+  #send { margin:8px 16px 12px; min-height:56px; border:0; border-radius:12px; background:var(--pri); color:#fff; font-size:18px; font-weight:700; }
+  #send:disabled { background:#9ca3af; }
+  #msg { color:var(--sub); font-size:13px; padding:0 16px; }
+  #start { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
+  #sound { z-index:5; position:absolute; left:50%; bottom:10px; transform:translateX(-50%); background:rgba(0,0,0,.65); color:#fff; border:1px solid rgba(255,255,255,.6); border-radius:20px; padding:8px 14px; font-size:14px; white-space:nowrap; }
+  #zoom { z-index:5; position:absolute; right:10px; top:10px; display:none; gap:6px; }
+  #zoom button { background:rgba(0,0,0,.55); color:#fff; border:1px solid rgba(255,255,255,.6); border-radius:16px; padding:6px 10px; font-size:14px; }
+  #zoom button.on { background:#2563eb; border-color:#2563eb; }
+  #start button { min-height:56px; padding:0 28px; border:0; border-radius:12px; background:var(--pri); color:#fff; font-size:18px; }
+</style>
+</head>
+<body>
+<div id="wrap">
+  <video id="v" playsinline muted></video>
+  <canvas id="freeze"></canvas><div id="aim"></div><div id="flash"></div>
+  <button id="sound">🔔 한 번 눌러 소리·진동 켜기(시험)</button>
+  <div id="zoom"></div>
+  <div id="start"><button id="startBtn">화면을 누르면 카메라가 켜집니다</button></div>
+</div>
+<div id="panel">
+  <div id="top"><span id="count">0권</span><button id="vib">📳 진동</button><button id="clear" style="border:0;background:none;color:#6b7280">모두 지우기</button></div>
+  <p id="msg">책 뒤 바코드를 네모 안에 맞춰 주세요(10~20cm 떨어져서). 흐리면 화면을 눌러 초점을 다시 잡으세요. 같은 책은 한 번만 담깁니다.</p>
+  <ul id="list"></ul>
+  <button id="send" disabled>앱으로 보내기</button></div>
+<script src="https://cdn.jsdelivr.net/npm/@zxing/library@0.21.3/umd/index.min.js"></script>
+<script>
+// 이 페이지는 아이 정보·시트 주소·키를 갖지 않는다. 읽은 ISBN만 돌아갈 주소의 # 뒤에 붙여 넘긴다.
+const RET = new URLSearchParams(location.search).get('return') || '';
+const RET_OK = /^https:\/\/script\.google\.com\/(?:a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/(?:exec|dev)(?:\?[^#]*)?$/.test(RET)
+  || /^https:\/\/ghne\.duckdns\.org\/(?:\?[^#]*)?$/.test(RET);   // 학습 앱(구글 주소 또는 v18: 껍데기 주소)으로만 돌려보냄
+const KEY = 'geonhune-scan-list';
+let list = []; try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
+const $ = (id) => document.getElementById(id);
+
+function validIsbn(d) {
+  d = String(d || '').replace(/\D/g, '');
+  if (!/^97[89]\d{10}$/.test(d)) return '';
+  let s = 0; for (let i = 0; i < 12; i++) s += +d[i] * (i % 2 ? 3 : 1);
+  return (10 - s % 10) % 10 === +d[12] ? d : '';
+}
+function save() { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {} render(); }
+function render() {
+  $('count').textContent = list.length + '권';
+  $('list').innerHTML = list.slice().reverse().map((x) => `<li><span>${x}</span><button data-x="${x}">빼기</button></li>`).join('');
+  $('send').disabled = !list.length || !RET_OK;
+  $('send').textContent = RET_OK ? `앱으로 보내기 (${list.length}권)` : '앱에서 열어야 보낼 수 있습니다';
+}
+$('list').onclick = (e) => { const x = e.target.dataset.x; if (x) { list = list.filter((y) => y !== x); save(); } };
+$('clear').onclick = () => { if (confirm('담은 목록을 모두 지울까요?')) { list = []; save(); } };
+$('send').onclick = () => {
+  const url = RET + '#isbns=' + list.join(',');
+  list = []; save();
+  location.href = url;
+};
+
+// 소리: 폰은 사람이 화면을 한 번 누르기 전에는 소리를 막는다 → 첫 터치 때 켜 둠. 재생은 <audio>(소리 파일, 이 폰에서 잘 됨)
+// v7: v5의 두 음 '삐빅'(1320Hz → 1760Hz, 사각파, 지수 감쇠)을 44.1kHz·16bit로 다시 만듦. v6(8kHz·8bit)은 거칠었음
+let ctx = null, au = null;
+function wavBeep() {
+  const sr = 44100, dur = 0.9, n = Math.floor(sr * dur), d = new Uint8Array(44 + n * 2), v = new DataView(d.buffer);
+  const w = (o, str) => { for (let i = 0; i < str.length; i++) d[o + i] = str.charCodeAt(i); };
+  w(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); w(8, 'WAVEfmt '); v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, sr, true); v.setUint32(28, sr * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true); w(36, 'data'); v.setUint32(40, n * 2, true);
+  // 맑은 '딩'(v8): 유리잔·작은 종 같은 사인파 소리. 기본음 + 종 배음(높을수록 빨리 사라짐), 짧은 두 음(낮은 음 살짝 → 높은 음)
+  const P = [[1, 1, 1.0], [2.0, 0.28, 1.8], [2.76, 0.12, 2.6], [5.4, 0.04, 4.0]];   // [배수, 크기, 감쇠 빠르기]
+  const notes = [[1175, 0, 0.35], [1568, 0.07, 1]];   // [음 높이(D6·G6), 시작, 크기]
+  for (let i = 0; i < n; i++) {
+    const t = i / sr; let x = 0;
+    notes.forEach(([f, t0, amp]) => {
+      const u = t - t0; if (u < 0) return;
+      const atk = Math.min(1, u / 0.004);
+      P.forEach(([m, a, k]) => { x += Math.sin(2 * Math.PI * f * m * u) * a * amp * atk * Math.exp(-u * 4.2 * k); });
+    });
+    x *= 0.42 * Math.min(1, (dur - t) / 0.03);   // 끝 딸깍 없앰
+    v.setInt16(44 + i * 2, Math.max(-1, Math.min(1, x)) * 32767, true);
+  }
+  let b = ''; for (let i = 0; i < d.length; i += 4096) b += String.fromCharCode.apply(null, d.subarray(i, i + 4096));
+  return 'data:audio/wav;base64,' + btoa(b);
+}
+function arm() {
+  try { if (!au) { au = new Audio(wavBeep()); au.volume = 1; au.load(); } } catch (e) {}
+  if (!au) { try { ctx = ctx || new (window.AudioContext || window.webkitAudioContext)(); if (ctx.state === 'suspended') ctx.resume(); } catch (e) {} }
+}
+function tone(f, t0, d) { const o = ctx.createOscillator(), g = ctx.createGain(); o.type = 'sine'; o.frequency.value = f; g.gain.setValueAtTime(0.25, ctx.currentTime + t0); g.gain.exponentialRampToValueAtTime(0.001, ctx.currentTime + t0 + d); o.connect(g); g.connect(ctx.destination); o.start(ctx.currentTime + t0); o.stop(ctx.currentTime + t0 + d); }
+let lastSnd = '';
+function beep() {
+  let snd = '없음';
+  if (au) { try { au.currentTime = 0; const p = au.play(); snd = '재생'; if (p && p.catch) p.catch((e) => { lastSnd = '막힘(' + e.name + ')'; }); } catch (e) { snd = '오류'; } }
+  else if (ctx) { try { if (ctx.state === 'suspended') ctx.resume(); tone(1175, 0, 0.25); tone(1568, 0.07, 0.6); snd = 'WebAudio ' + ctx.state; } catch (e) { snd = '오류'; } }
+  $('flash').style.display = 'block'; setTimeout(() => $('flash').style.display = 'none', 250);
+  return snd;
+}
+
+// 진동: 카메라가 켜져 있는 동안 폰이 진동을 막음(카메라 화면을 나가면 진동이 왔음, 2026-12-12 안드로이드).
+// → 읽으면 카메라를 잠깐 끄고(지금 화면은 멈춘 그림으로 덮어 둠) 진동한 뒤 같은 카메라·줌으로 다시 켬. 📳 버튼으로 끄면 카메라를 멈추지 않음
+const VKEY = 'geonhune-scan-vib', VWAIT = 150, VLOG = [];   // v17: 카메라를 끈 뒤 진동까지 600 → 150ms(기다림 길이는 '번갈아'와 무관했음. v7의 80ms도 두 폰에서 됐음)
+let vibN = 0, vibMore = false;   // 진동 번호(화면에 보임), 진동 중에 또 담으면 이어서 한 번 더
+let VIB = localStorage.getItem(VKEY) !== '0', pausing = false;
+const sleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
+function vibBtn() { $('vib').textContent = VIB ? '📳 진동 켬' : '📳 진동 끔'; $('vib').classList.toggle('on', VIB); }
+$('vib').onclick = (e) => { e.stopPropagation(); VIB = !VIB; try { localStorage.setItem(VKEY, VIB ? '1' : '0'); } catch (er) {} vibBtn(); if (VIB) buzz().then((r) => { $('msg').textContent = '진동: ' + r; }); };
+function freeze() {
+  const v = $('v'), c = $('freeze');
+  try { if (v.videoWidth) { c.width = v.videoWidth; c.height = v.videoHeight; c.getContext('2d').drawImage(v, 0, 0); c.style.display = 'block'; } } catch (e) {}
+}
+// v16 진동(S22 '정확히 한 번 걸러'): 카메라를 끈 뒤 기다리는 시간을 80→600ms로 늘려도, 두 번(드-드) 보내도 그대로 번갈아 왔음
+//   → 시간 문제가 아니라, 카메라를 끄고 켤 때마다 폰 안의 상태가 '진동 됨 ↔ 막힘'으로 바뀌는 것으로 봄.
+//   그래서 담을 때 ① 카메라 끄고 진동 '드' ② 판독 없이 카메라를 한 번 더 켰다 끄고 진동 '드드' → 둘 중 하나는 늘 '됨' 상태에 걸림.
+//   S25 시리즈는 한 번 껐다 켜면 매번 와서(사용자 확인) 예전 그대로 한 번만 함. 모르는 폰은 확실한 쪽(두 번)
+//   v16 결과(2026-12-13 사용자): S22에서 매번 '드'(①)가 옴 → 판단이 맞았음. 다만 소리 뒤 1초쯤 늦음 → v17: ①을 카메라 끈 뒤 0.15초에
+//   ②는 폰 상태가 뒤바뀐 때(다시 열기·다른 카메라 앱 사용 등)를 위한 대비로 남김
+let PHONE = '', VMODE = 'safe';
+(async () => {
+  try { if (navigator.userAgentData && navigator.userAgentData.getHighEntropyValues) PHONE = (await navigator.userAgentData.getHighEntropyValues(['model'])).model || ''; } catch (e) {}
+  if (!PHONE) { const m = navigator.userAgent.match(/;\s*(SM-[A-Z0-9]+)/i); if (m) PHONE = m[1]; }
+  if (/^SM-S93/i.test(PHONE)) VMODE = 'one';   // S25·S25+·S25 Ultra
+})();
+async function camBlip() {   // 판독 없이 카메라만 잠깐 켰다 끔(화면은 멈춘 그림 그대로)
+  try { const s = await openStream(); await sleep(200); s.getTracks().forEach((t) => t.stop()); }
+  catch (e) {}
+}
+async function buzz() {
+  if (!navigator.vibrate) return '이 폰(브라우저)은 진동을 지원하지 않음';
+  if (pausing) { vibMore = true; return '앞 진동 뒤에 이어서'; }   // v11: 건너뛰지 않고 이어서 한 번 더
+  pausing = true; vibN++;
+  const cam = !!stream, two = cam && VMODE === 'safe';
+  try {
+    const t0 = Date.now();
+    if (cam) { freeze(); stopCam(); await sleep(VWAIT); }   // 카메라가 다 꺼진 뒤 진동
+    navigator.vibrate(0);   // v11: 앞 진동 상태를 먼저 지움
+    let ok;
+    if (two) {
+      ok = navigator.vibrate(200);           // ① '드' (S22는 이것이 매번 옴)
+      await sleep(300);
+      await camBlip();                      // 폰의 카메라 상태를 한 번 바꿈
+      await sleep(VWAIT);
+      navigator.vibrate(0);
+      ok = navigator.vibrate([140, 100, 140]) || ok;   // ② '드드' (대비)
+      await sleep(430);
+    } else {
+      ok = navigator.vibrate([150, 110, 150]);   // v13: 짧게 두 번(드-드)
+      await sleep(480);   // 두 번 진동이 끝난 뒤 카메라를 다시 켬
+    }
+    VLOG.push(new Date().toTimeString().slice(3, 8) + ' ' + (ok ? '보냄' : '막힘') + (cam ? ' 멈춤' + (Date.now() - t0) + 'ms' : ' 카메라없음') + (two ? ' 2번' : ''));
+    if (VLOG.length > 8) VLOG.shift();
+    if (cam) await startCam(true);
+    return '#' + vibN + ' ' + (ok ? (cam ? '보냄(카메라 잠깐 멈춤' + (two ? '·2번' : '') + ')' : '보냄') : '막힘(화면을 한 번 누른 뒤 다시)');
+  } finally {
+    pausing = false; setTimeout(() => { $('freeze').style.display = 'none'; }, 120);
+    if (vibMore) { vibMore = false; setTimeout(buzz, 50); }
+  }
+}
+$('sound').onclick = async (e) => {
+  e.stopPropagation(); arm(); lastSnd = ''; const snd = beep();
+  $('sound').textContent = '🔔 시험';
+  const vib = VIB ? await buzz() : '꺼 둠(📳 버튼)';
+  setTimeout(() => { $('msg').textContent = `소리: ${lastSnd || snd} · 진동: ${vib} · 소리가 작으면 음량 버튼(미디어 음량)을 올려 주세요. 진동이 안 오면 폰 설정 > 소리 및 진동 > 진동 세기 > 미디어를 올려 보세요`; }, 300);
+};
+let lastCode = '', lastAt = 0;
+function got(raw) {
+  const isbn = validIsbn(raw);
+  if (!isbn) return;
+  const now = Date.now();
+  if (isbn === lastCode && now - lastAt < 2500) return;
+  lastCode = isbn; lastAt = now;
+  if (list.includes(isbn)) { $('msg').textContent = isbn + ' 은 이미 담겨 있습니다'; return; }
+  list.push(isbn); save(); beep(); $('msg').textContent = isbn + ' 담음';
+  if (VIB) buzz().then((r) => { if ($('msg').textContent.indexOf(isbn + ' 담음') === 0) $('msg').textContent = isbn + ' 담음 · 진동 ' + r; });   // v11: 진동 결과 표시
+}
+
+// 초점: ① 뒤쪽 '기본' 카메라(초광각·망원은 가까운 책에 초점이 안 맞음)를 고르고 ② 해상도를 높이고 ③ 연속 자동 초점을 켜고
+// ④ 확대(줌)가 되면 2배로 → 책을 조금 떨어뜨려도(초점 가능 거리) 바코드가 크게 보임 ⑤ 화면을 누르면 초점 다시 잡기
+let track = null, stream = null, devId = '', zoomSel = 0, camGen = 0, det = null, zr = null;
+// v15 카메라(원인과 고침) — 폰을 흉내 낸 시험판에서 사용자가 본 그대로 재현됨:
+//   안드로이드는 카메라를 한 번에 한 대만 연다. 처음 '뒤 카메라'로 열리는 것은 카메라 2(초광각, 고정 초점 → 1m쯤에 멈춘 듯 흐림)인데,
+//   예전 코드는 카메라 2를 켜 둔 채 카메라 0을 열려다 실패하고 조용히 카메라 2로 남았다(v5~v11). v12는 그 카메라 2를 '기억'까지 해서
+//   v13·v14는 처음부터 카메라 2를 열었다. v9에서 [카메라 0]을 누르면 됐던 것은 카메라 2를 끈 뒤 카메라 0을 열었기 때문.
+//   이제: 이름으로 카메라 0을 찾고, 지금 카메라가 아니면 끄고 기다렸다가 카메라 0만 연다. 기억은 열린 카메라 이름까지 맞을 때만
+const C0KEY = 'geonhune-scan-cam0';
+try { ['geonhune-scan-cam', 'geonhune-scan-dev', 'geonhune-scan-focus'].forEach((k) => localStorage.removeItem(k)); } catch (e) {}   // 예전 것(v12~14가 잘못 기억한 카메라 2 포함) 지움
+let cam0 = (() => { try { const o = JSON.parse(localStorage.getItem(C0KEY) || 'null'); return o && o.id && o.label ? o : null; } catch (e) { return null; } })();
+async function findCam0() {   // 권한을 받은 뒤라야 카메라 이름이 보임
+  try {
+    const ds = (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput' && d.label);
+    const back = ds.filter((d) => /back|rear|후면|environment/i.test(d.label));
+    const m = back.find((d) => /\b0\b|camera2 0/i.test(d.label)) || back.find((d) => !/wide|ultra|tele|광각|망원/i.test(d.label)) || back[0];
+    return m ? { id: m.deviceId, label: m.label } : null;
+  } catch (e) { return null; }
+}
+async function openStream() {
+  const base = { width: { ideal: 1920 }, height: { ideal: 1080 }, advanced: [{ focusMode: 'continuous' }] };
+  const gum = (c) => navigator.mediaDevices.getUserMedia({ video: Object.assign(c, base), audio: false });
+  const isCam0 = (st) => !!(cam0 && st && st.getVideoTracks()[0] && st.getVideoTracks()[0].label === cam0.label);
+  const off = async (st) => { st.getTracks().forEach((t) => t.stop()); await sleep(400); };   // 끄고 카메라가 다 닫힐 때까지 기다림
+  const open0 = async () => {   // 아직 닫히는 중이라 막히면 0.5초씩 기다리며 4번까지. 없는 카메라면 바로 그만
+    for (let i = 0; i < 4; i++) {
+      try { return await gum({ deviceId: { exact: cam0.id } }); }
+      catch (e) { if (!/NotReadable|Abort|TrackStart/i.test(e.name)) return null; await sleep(500); }
+    }
+    return null;
+  };
+  let s = null;
+  if (cam0) {   // ① 기억한 카메라 0으로 바로(스캔 뒤 다시 켤 때도). 이름이 다르면 버리고 ②로
+    s = await open0();
+    if (s && !isCam0(s)) { await off(s); s = null; }
+    if (!s) cam0 = null;
+  }
+  if (!s) {   // ② 아무 뒤 카메라로 열어 권한 받기 → 이름으로 카메라 0 찾기 → 지금 것이 아니면 끄고 기다린 뒤 카메라 0만
+    s = await gum({ facingMode: { ideal: 'environment' } });
+    const c0 = await findCam0();
+    if (c0) {
+      cam0 = c0;
+      if (!isCam0(s)) {
+        await off(s);
+        s = await open0();
+        if (!s) { cam0 = null; s = await gum({ facingMode: { ideal: 'environment' } }); }   // 끝내 못 열면 예전 카메라라도
+      }
+      if (isCam0(s)) { try { localStorage.setItem(C0KEY, JSON.stringify(cam0)); } catch (e) {} }
+    }
+  }
+  devId = s.getVideoTracks()[0].getSettings().deviceId || '';
+  track = s.getVideoTracks()[0];
+  const cap = track.getCapabilities ? track.getCapabilities() : {};
+  if (cap.zoom && cap.zoom.max >= 1.5) {
+    const zs = [1, 1.5, 2, 3].filter((z) => z >= cap.zoom.min && z <= cap.zoom.max);
+    const setZ = async (z) => { zoomSel = z; await applyFocus(); $('zoom').querySelectorAll('button').forEach((b) => b.classList.toggle('on', +b.dataset.z === z)); };
+    if (!$('zoom').children.length) {
+      $('zoom').innerHTML = zs.map((z) => `<button data-z="${z}">${z}x</button>`).join(''); $('zoom').style.display = 'flex';
+      $('zoom').onclick = (e) => { e.stopPropagation(); const b = e.target.closest('[data-z]'); if (b) setZ(+b.dataset.z); };
+    }
+    await setZ(zoomSel && zs.indexOf(zoomSel) >= 0 ? zoomSel : zs.indexOf(2) >= 0 ? 2 : zs[zs.length - 1]);
+  } else await applyFocus();
+  return s;
+}
+// 초점: 연속 자동 초점 + 줌을 늘 '한 번에 함께' 설정(v14).
+// 원인: 자동 초점을 켠 뒤 줌을 따로 설정하면, 나중 설정(줌만)이 앞 설정(자동 초점)을 덮어써 초점이 먼 곳에 멈춰 있었음.
+//       v9에서 '카메라 0'을 고른 뒤 [자동]을 누르면 됐던 것은 줌 다음에 자동 초점을 다시 켰기 때문
+function camCons(extra) {
+  const cap = track && track.getCapabilities ? track.getCapabilities() : {}, c = {};
+  if ((cap.focusMode || []).indexOf('continuous') >= 0) c.focusMode = 'continuous';
+  if (cap.zoom && zoomSel) c.zoom = zoomSel;
+  return Object.assign(c, extra || {});
+}
+async function applyFocus() {
+  if (!track) return;
+  try { await track.applyConstraints({ advanced: [camCons()] }); }
+  catch (e) { try { await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }); } catch (er) {} }
+}
+async function refocus() {   // 화면을 누르면: 한 번 초점 잡기 → 1.2초 뒤 다시 연속 자동 초점(줌은 그대로)
+  if (!track || !track.getCapabilities) return;
+  const fm = track.getCapabilities().focusMode || [];
+  try { if (fm.indexOf('single-shot') >= 0) await track.applyConstraints({ advanced: [camCons({ focusMode: 'single-shot' })] }); } catch (e) {}
+  setTimeout(applyFocus, 1200);
+}
+function stopCam() {
+  camGen++;   // 돌던 판독 반복을 멈춤
+  try { if (zr) zr.reset(); } catch (e) {}
+  if (stream) stream.getTracks().forEach((t) => t.stop());
+  stream = null; track = null;
+}
+// v15: 카메라를 여는 중(끄고 기다렸다 카메라 0을 여는 1~2초)에는 또 열지 않음. 두 번 겹쳐 열면 서로 막혀 카메라 2로 남을 수 있음
+let opening = null;
+function startCam(quiet) {
+  if (opening) return opening;
+  opening = startCam0(quiet).finally(() => { opening = null; });
+  return opening;
+}
+async function startCam0(quiet) {
+  $('start').style.display = 'none';
+  const v = $('v'), gen = ++camGen;
+  try {
+    const s = await openStream();
+    if (gen !== camGen) { s.getTracks().forEach((t) => t.stop()); return; }
+    stream = s;
+    if ('BarcodeDetector' in window) {
+      v.srcObject = s; await v.play();
+      det = det || new BarcodeDetector({ formats: ['ean_13'] });
+      const loop = async () => { if (gen !== camGen) return; try { (await det.detect(v)).forEach((b) => got(b.rawValue)); } catch (e) {} setTimeout(loop, 150); };
+      loop(); setTimeout(() => { if (gen === camGen) applyFocus(); }, 600); if (!quiet) $('msg').textContent += ' (판독기: 기본)';
+    } else {
+      if (!zr) { const hints = new Map(); hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [ZXing.BarcodeFormat.EAN_13]); hints.set(ZXing.DecodeHintType.TRY_HARDER, true); zr = new ZXing.BrowserMultiFormatReader(hints, 150); }
+      zr.decodeFromStream(s, v, (res) => { if (res && gen === camGen) got(res.getText()); });
+      setTimeout(() => { if (gen === camGen) applyFocus(); }, 600);   // 화면이 돌기 시작한 뒤 자동 초점을 한 번 더
+      if (!quiet) $('msg').textContent += ' (판독기: ZXing)';
+    }
+    if (!quiet) { const st = track.getSettings ? track.getSettings() : {}; $('msg').textContent += ` · ${(track.label || '').replace(/,? ?facing back/i, '').replace('camera2 ', '카메라 ')} · ${st.width || '?'}×${st.height || '?'}${st.focusMode ? ' · 초점 ' + st.focusMode + (st.focusDistance ? ' ' + Math.round(st.focusDistance * 100) + 'cm' : '') : ''} · ${PHONE || '폰?'} 진동 ${VMODE === 'one' ? '1번' : '2번'}`; }
+  } catch (e) {
+    if (gen !== camGen) return;
+    $('msg').textContent = '카메라를 열 수 없습니다: ' + e.name + ' ' + e.message;
+    $('start').style.display = 'flex';
+  }
+}
+$('wrap').addEventListener('click', () => { arm(); refocus(); });
+$('startBtn').onclick = () => startCam();
+render(); vibBtn();
+if (!RET_OK) $('msg').textContent = '앱의 [바코드 연속 스캔] 버튼으로 들어와야 결과를 보낼 수 있습니다. (받은 돌아갈 주소: ' + (RET ? RET.slice(0, 90) : '없음') + ')';
+else startCam();   // 열자마자 카메라 켜기(처음 한 번은 카메라 허용을 물음)
+// 폰이 '누르기 전 카메라'를 막으면: 버튼이 아니라 화면 아무 곳이나 처음 누를 때 바로 켬
+document.addEventListener('pointerdown', function once() { arm(); if (!stream && !pausing && !opening && RET_OK) startCam(); }, { once: true });
+</script>
+</body>
+</html>
