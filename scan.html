@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>바코드 연속 스캔 v18</title>
+<title>바코드 연속 스캔 v19</title>
 <style>
   :root { --ink:#111827; --sub:#6b7280; --pri:#2563eb; --ok:#15803d; }
   * { box-sizing:border-box; }
@@ -20,8 +20,12 @@
   #top { display:flex; justify-content:space-between; align-items:center; padding:10px 16px; border-bottom:1px solid #e5e7eb; }
   #count { font-size:20px; font-weight:700; }
   #list { flex:1; overflow:auto; margin:0; padding:4px 16px; list-style:none; font-size:15px; }
-  #list li { padding:6px 0; border-bottom:1px solid #f1f5f9; display:flex; justify-content:space-between; }
-  #list button { border:0; background:none; color:#b91c1c; font-size:15px; }
+  #list li { padding:6px 0; border-bottom:1px solid #f1f5f9; display:flex; flex-wrap:wrap; align-items:center; gap:2px 8px; }
+  #list .isbn { flex:none; font-variant-numeric:tabular-nums; }
+  #list .tt { flex:1; min-width:0; white-space:nowrap; overflow:hidden; text-overflow:ellipsis; color:#374151; font-size:14px; }
+  #list .tt.wait, #list .tt.none { color:#9ca3af; }
+  #list li.open .tt { order:3; flex-basis:100%; white-space:normal; overflow:visible; padding:2px 0 2px 2px; }
+  #list button { flex:none; margin-left:auto; border:0; background:none; color:#b91c1c; font-size:15px; padding:4px 0 4px 6px; }
   #send { margin:8px 16px 12px; min-height:56px; border:0; border-radius:12px; background:var(--pri); color:#fff; font-size:18px; font-weight:700; }
   #send:disabled { background:#9ca3af; }
   #msg { color:var(--sub); font-size:13px; padding:0 16px; }
@@ -62,14 +66,77 @@ function validIsbn(d) {
   let s = 0; for (let i = 0; i < 12; i++) s += +d[i] * (i % 2 ? 3 : 1);
   return (10 - s % 10) % 10 === +d[12] ? d : '';
 }
+// v19: 바코드 옆 책 제목(ISBN만 보내 공개 도서 정보에서 찾음 — 키·아이 정보 없음). 찾은 제목은 이 폰에 기억
+const TKEY = 'geonhune-scan-titles';
+let TT = {}; try { TT = JSON.parse(localStorage.getItem(TKEY) || '{}'); } catch (e) {}
+const TWAIT = {}, OPEN = {};
+const escH = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
+async function getJson(u) {
+  const ac = new AbortController(), t = setTimeout(() => ac.abort(), 7000);
+  try { const r = await fetch(u, { signal: ac.signal }); return r.ok ? await r.json() : null; } catch (e) { return null; } finally { clearTimeout(t); }
+}
+// 제목 찾기: 껍데기 주소(ghne.duckdns.org)에서 열렸으면 숨긴 앱 창에 물음(책 목록 → 카카오·국립중앙도서관 등, 키는 서버에만).
+// 앱 창이 안 뜨거나(로그인 안 됨) 다른 주소면 공개 도서 정보(Open Library → Google Books)로. 공개 쪽 실패는 기억하지 않음
+const EXEC = 'https:' + '/' + '/script.google.com/macros/s/AKfycbyh9qmgMaYyYtA18YbDNgxhcak55UqAgCHeR2fl6-SgEvnyXE8buEkqS-p4Ts8IK1dT4g/exec';
+let APP = location.origin === 'https:' + '/' + '/ghne.duckdns.org', LW = null, TRY = {}, AT = 0;
+function saveTT() {
+  const ks = Object.keys(TT).filter((k) => TT[k]), keep = {};   // 찾은 제목만 기억(못 찾음은 다음에 다시 물음)
+  ks.slice(-400).forEach((k) => { keep[k] = TT[k]; });
+  try { localStorage.setItem(TKEY, JSON.stringify(keep)); } catch (e) {}
+}
+function appAsk() {
+  if (!LW) return;
+  const q = list.filter((x) => TT[x] == null && TWAIT[x] === 1).slice(0, 20);
+  if (!q.length) return;
+  q.forEach((x) => { TWAIT[x] = 2; });
+  try { LW.postMessage({ ghne: 'titles', isbns: q }, '*'); } catch (e) { q.forEach((x) => { delete TWAIT[x]; }); }
+}
+if (APP) {
+  const fr = document.createElement('iframe');
+  fr.src = EXEC + '?v=look'; fr.title = '제목 찾기'; fr.setAttribute('aria-hidden', 'true');
+  fr.style.cssText = 'position:absolute;width:1px;height:1px;border:0;left:-9px;top:-9px;opacity:0';
+  document.body.appendChild(fr);
+  window.addEventListener('message', (e) => {
+    let host = ''; try { host = new URL(e.origin).hostname; } catch (er) { return; }
+    if (!/\.googleusercontent\.com$/.test(host)) return;
+    const d = e.data || {};
+    if (d.ghne === 'look-ready') { LW = e.source; appAsk(); return; }
+    if (d.ghne !== 'titles' || !Array.isArray(d.q)) return;
+    if (d.fail) { APP = false; d.q.forEach((x) => { delete TWAIT[x]; }); render(); return; }   // 앱이 거절 → 공개 정보로
+    const r = d.r || {};
+    d.q.forEach((x) => {
+      delete TWAIT[x];
+      if (Object.prototype.hasOwnProperty.call(r, x)) TT[x] = String(r[x] || '').slice(0, 200);
+      else if ((TRY[x] = (TRY[x] || 0) + 1) >= 3) TT[x] = '';   // 세 번 물어도 답이 없으면 못 찾음
+    });
+    saveTT(); render();
+  });
+  setTimeout(() => { if (!LW) { APP = false; Object.keys(TWAIT).forEach((x) => { delete TWAIT[x]; }); render(); } }, 15000);   // 15초 안에 앱 창이 안 뜨면
+}
+async function findTitle(isbn) {
+  if (TWAIT[isbn] || TT[isbn] != null) return;
+  TWAIT[isbn] = 1;
+  if (APP) { clearTimeout(AT); AT = setTimeout(appAsk, 30); return; }   // 한 번에 묶어서 물음
+  let t = '';
+  const o = await getJson('https:' + '/' + '/openlibrary.org/isbn/' + isbn + '.json');
+  if (o && o.title) t = o.title + (o.subtitle ? ': ' + o.subtitle : '');
+  if (!t) { const g = await getJson('https:' + '/' + '/www.googleapis.com/books/v1/volumes?q=isbn:' + isbn + '&fields=items(volumeInfo(title,subtitle))');
+    const v = g && g.items && g.items[0] && g.items[0].volumeInfo; if (v && v.title) t = v.title + (v.subtitle ? ': ' + v.subtitle : ''); }
+  if (t) { TT[isbn] = String(t).slice(0, 200); saveTT(); } else TT[isbn] = '';   // 못 찾음은 이번만(기억 안 함)
+  delete TWAIT[isbn];
+  render();
+}
 function save() { try { localStorage.setItem(KEY, JSON.stringify(list)); } catch (e) {} render(); }
 function render() {
   $('count').textContent = list.length + '권';
-  $('list').innerHTML = list.slice().reverse().map((x) => `<li><span>${x}</span><button data-x="${x}">빼기</button></li>`).join('');
+  $('list').innerHTML = list.slice().reverse().map((x) => { const t = TT[x];
+    return `<li data-i="${x}"${OPEN[x] ? ' class="open"' : ''}><span class="isbn">${x}</span><span class="tt${t == null ? ' wait' : t ? '' : ' none'}">${t == null ? '제목 찾는 중…' : t ? escH(t) : '제목 못 찾음(앱에서 확인)'}</span><button data-x="${x}">빼기</button></li>`; }).join('');
+  list.forEach((x) => { if (TT[x] == null) findTitle(x); });
   $('send').disabled = !list.length || !RET_OK;
   $('send').textContent = RET_OK ? `앱으로 보내기 (${list.length}권)` : '앱에서 열어야 보낼 수 있습니다';
 }
-$('list').onclick = (e) => { const x = e.target.dataset.x; if (x) { list = list.filter((y) => y !== x); save(); } };
+$('list').onclick = (e) => { const x = e.target.dataset.x; if (x) { list = list.filter((y) => y !== x); save(); return; }
+  const li = e.target.closest('li'); if (li) { const i = li.dataset.i; OPEN[i] = !OPEN[i]; li.classList.toggle('open', OPEN[i]); } };   // 줄을 누르면 긴 제목을 아랫줄에 모두
 $('clear').onclick = () => { if (confirm('담은 목록을 모두 지울까요?')) { list = []; save(); } };
 $('send').onclick = () => {
   const url = RET + '#isbns=' + list.join(',');
