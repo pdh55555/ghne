@@ -27,9 +27,12 @@ const hash = /^#isbns=[0-9,]+$/.test(location.hash) ? location.hash : '';   // �
 document.getElementById('app').src = EXEC + '?' + (q ? q + '&' : '') + 'shell=1' + hash;
 document.getElementById('direct').href = EXEC + (q ? '?' + q : '');
 if (hash) history.replaceState(null, '', location.pathname + location.search);   // 새로 고침해도 같은 책을 다시 넣지 않게
-// 로그인이 풀려 구글이 iframe 안 표시를 거부하면 빈 화면이 됨 → 6초 뒤 안내(앱이 뜨면 손가락 한 번에 사라짐)
-setTimeout(() => { document.getElementById('tip').style.display = 'block'; }, 6000);
-window.addEventListener('blur', () => { document.getElementById('tip').style.display = 'none'; });   // 앱 안을 누르면 숨김
+// 로그인이 풀려 구글이 iframe 안 표시를 거부하면 빈 화면이 됨 → 8초 안에 앱이 '떴음'(ghne-ok)을 안 보내면 안내
+let up = false;
+window.addEventListener('message', (e) => {
+  if (e.data === 'ghne-ok' && /\.googleusercontent\.com$/.test(e.origin)) { up = true; document.getElementById('tip').style.display = 'none'; }
+});
+setTimeout(() => { if (!up) document.getElementById('tip').style.display = 'block'; }, 8000);
 </script>
 </body>
 </html>
