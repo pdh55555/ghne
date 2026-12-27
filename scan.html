@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>바코드 연속 스캔 v19</title>
+<title>바코드 연속 스캔 v20</title>
 <style>
   :root { --ink:#111827; --sub:#6b7280; --pri:#2563eb; --ok:#15803d; }
   * { box-sizing:border-box; }
@@ -70,6 +70,8 @@ function validIsbn(d) {
 const TKEY = 'geonhune-scan-titles';
 let TT = {}; try { TT = JSON.parse(localStorage.getItem(TKEY) || '{}'); } catch (e) {}
 const TWAIT = {}, OPEN = {};
+const MKEY = 'geonhune-scan-map';   // 우리 책 목록 ISBN → 제목(앱 창이 열릴 때마다 새로 받음, 다음엔 앱 창을 기다리지 않고 바로)
+let MAP = {}; try { MAP = JSON.parse(localStorage.getItem(MKEY) || '{}'); } catch (e) {}
 const escH = (v) => String(v == null ? '' : v).replace(/[&<>"']/g, (c) => '&#' + c.charCodeAt(0) + ';');
 async function getJson(u) {
   const ac = new AbortController(), t = setTimeout(() => ac.abort(), 7000);
@@ -94,13 +96,19 @@ function appAsk() {
 if (APP) {
   const fr = document.createElement('iframe');
   fr.src = EXEC + '?v=look'; fr.title = '제목 찾기'; fr.setAttribute('aria-hidden', 'true');
-  fr.style.cssText = 'position:absolute;width:1px;height:1px;border:0;left:-9px;top:-9px;opacity:0';
+  fr.style.cssText = 'position:fixed;width:2px;height:2px;border:0;left:0;bottom:0;opacity:0.01;pointer-events:none;z-index:-1';   // 화면 밖에 두면 크롬이 느리게 돌려서 화면 안 구석에(안 보임)
   document.body.appendChild(fr);
   window.addEventListener('message', (e) => {
     let host = ''; try { host = new URL(e.origin).hostname; } catch (er) { return; }
     if (!/\.googleusercontent\.com$/.test(host)) return;
     const d = e.data || {};
     if (d.ghne === 'look-ready') { LW = e.source; appAsk(); return; }
+    if (d.ghne === 'map' && d.m && typeof d.m === 'object') {
+      MAP = {}; Object.keys(d.m).forEach((k) => { if (/^97[89]\d{10}$/.test(k)) MAP[k] = String(d.m[k]).slice(0, 200); });
+      try { const j = JSON.stringify(MAP); if (j.length < 400000) localStorage.setItem(MKEY, j); } catch (er) {}
+      let ch = 0; list.forEach((x) => { if (MAP[x] && TT[x] !== MAP[x]) { TT[x] = MAP[x]; ch = 1; } }); if (ch) render();
+      return;
+    }
     if (d.ghne !== 'titles' || !Array.isArray(d.q)) return;
     if (d.fail) { APP = false; d.q.forEach((x) => { delete TWAIT[x]; }); render(); return; }   // 앱이 거절 → 공개 정보로
     const r = d.r || {};
@@ -115,6 +123,7 @@ if (APP) {
 }
 async function findTitle(isbn) {
   if (TWAIT[isbn] || TT[isbn] != null) return;
+  if (MAP[isbn]) { TT[isbn] = MAP[isbn]; setTimeout(render, 0); return; }   // 우리 책이면 바로
   TWAIT[isbn] = 1;
   if (APP) { clearTimeout(AT); AT = setTimeout(appAsk, 30); return; }   // 한 번에 묶어서 물음
   let t = '';
