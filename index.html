@@ -5,6 +5,12 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="theme-color" content="#ffffff">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/png" sizes="32x32" href="favicon-32.png">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="건후네">
 <title>건후네</title>
 <style>
   html, body { margin:0; height:100%; background:#fff; overflow:hidden; }
@@ -15,7 +21,7 @@
 </style>
 </head>
 <body>
-<!-- 건후네 껍데기 v2(2026-12-27)
+<!-- 건후네 껍데기 v4(2026-12-30) · v3: 홈 화면에 추가(앱 아이콘·주소창 없이) · v4: PC에서 iframe이 막히면(401) 구글 주소로 바로 엶
      ① 구글 앱을 이 페이지 안(iframe)에 띄우면 'Google Apps Script 사용자가 만들었습니다' 줄이 나오지 않는다.
      ② 홈·하루·통계를 각각 띄워 둔 채 보이는 것만 바꾼다 → 화면 이동 때 구글 페이지를 다시 열지 않아 바로 바뀜.
         처음 화면이 뜨면 나머지 화면을 뒤에서 미리 띄워 둠. 앱 안 링크는 앱이 'nav'로 알려 옴, 다시 보여 줄 땐 'show'를 보냄.
@@ -37,6 +43,12 @@ const kindOf = (qs) => {
 const today = () => new Date().toLocaleDateString('sv-SE');
 const F = {};   // 화면 종류 → { el, win(앱 창), pend(뜨면 보낼 show), at, day }
 let up = false, preT = 0;
+// PC 브라우저(Edge·시크릿 창)는 iframe 안의 구글 로그인 쿠키를 막아 401이 뜸 → 앱이 안 뜨면 구글 주소로 바로 옮김. 7일 기억해 다음엔 기다리지 않음
+const PC = matchMedia('(hover: hover) and (pointer: fine)').matches && !matchMedia('(display-mode: standalone)').matches && !/Android|iPhone|iPad/.test(navigator.userAgent);
+const KEY = 'ghne-direct';
+const mem = (v) => { try { if (v === undefined) return +localStorage.getItem(KEY) || 0; if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) { /* 저장 막힘 */ } return 0; };
+const direct = (qs) => location.replace(EXEC + (qs ? '?' + qs : '') + HASH);
+const giveUp = () => { if (up || !PC) return; mem(Date.now()); direct(first); };
 
 function make(kind, qs, hash) {
   const el = document.createElement('iframe');
@@ -76,7 +88,7 @@ window.addEventListener('message', (e) => {
   if (!APP.test(e.origin)) return;
   const f = frameOf(e.source);
   if (e.data === 'ghne-ok') {
-    up = true; document.getElementById('tip').style.display = 'none';
+    up = true; mem(0); document.getElementById('tip').style.display = 'none';
     if (f) { f.win = e.source; if (f.pend) { e.source.postMessage(f.pend, '*'); f.pend = null; } }
     preloadSoon();
     return;
@@ -94,9 +106,18 @@ window.addEventListener('popstate', (e) => { const st = e.state; if (st && st.gh
 
 const first = clean(location.search.slice(1));
 history.replaceState({ ghne: 1, qs: first }, '', location.pathname + (first ? '?' + first : ''));   // #isbns는 지움(새로 고침해도 같은 책을 다시 넣지 않게)
-go(first, 'first');
+if (PC && Date.now() - mem() < 7 * 864e5) direct(first);
+else {
+  go(first, 'first');
+  if (PC) {
+    F[kindOf(first)].el.addEventListener('load', () => setTimeout(giveUp, 4000), { once: true });   // 구글 페이지(오류 화면도)가 온 뒤 4초
+    setTimeout(giveUp, 12000);
+  }
+}
 // 로그인이 풀려 구글이 iframe 안 표시를 거부하면 빈 화면이 됨 → 8초 안에 앱이 '떴음'(ghne-ok)을 안 보내면 안내
 setTimeout(() => { if (!up) document.getElementById('tip').style.display = 'block'; }, 8000);
+// 홈 화면 앱(설치)용. 실패해도 그냥 웹으로 씀
+if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
 </body>
 </html>
