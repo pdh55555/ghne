@@ -18,14 +18,44 @@
   iframe.f.on { visibility:visible; pointer-events:auto; z-index:1; }
   #tip { position:fixed; left:0; right:0; bottom:0; padding:10px 14px; font:14px/1.4 system-ui,"Malgun Gothic",sans-serif; background:#fef3c7; color:#92400e; display:none; z-index:2; }
   #tip a { color:#1d4ed8; }
+  /* 첫 화면 틀(v5): 앱이 뜨기 전에 바로 보이는 메뉴. 아이 정보는 없음 */
+  #sk { position:fixed; inset:0; z-index:1; display:none; background:#f3f4f7; color:#1c2333; font-family:system-ui,"Malgun Gothic",sans-serif; }
+  #sk.on { display:block; z-index:2; } #tip { z-index:3; }
+  #sk header { background:linear-gradient(135deg,#3b6fd4,#5b8def); color:#fff; padding:10px 16px 12px; display:flex; align-items:baseline; gap:10px; }
+  #sk header b { font-size:22px; } #sk header span { font-size:13px; opacity:.9; }
+  #sk .bar { height:3px; background:linear-gradient(90deg,transparent,#3b6fd4,transparent) no-repeat; background-size:35% 100%; animation:go 1.1s infinite linear; }
+  #sk .c { margin:8px 10px; padding:10px 6px; background:#fff; border:1px solid #e6e8ee; border-radius:16px; }
+  #sk .m { display:grid; grid-template-columns:repeat(5,1fr); gap:2px; }
+  #sk button { border:0; background:none; font:12.5px/1.4 inherit; font-family:inherit; font-size:12.5px; color:inherit; padding:6px 0; border-radius:12px; }
+  #sk button i { display:flex; align-items:center; justify-content:center; width:42px; height:42px; margin:0 auto 3px; border-radius:15px; background:#eef3ff; color:#3b6fd4; }
+  #sk button.cl i { background:#fbeee8; } #sk button.on { background:#e2eafc; font-weight:700; }
+  #sk .g { height:92px; background:#fff; } #sk .g::before { content:''; display:block; width:34%; height:14px; margin:4px 8px 14px; border-radius:7px; background:#e9ecf3; } #sk .g::after { content:''; display:block; height:30px; margin:0 8px; border-radius:10px; background:#f1f3f8; }
+  #sk.no .m { display:none; }
+  @keyframes go { from { background-position:-60% 0; } to { background-position:160% 0; } }
+  @media (prefers-reduced-motion:reduce) { #sk .bar { animation:none; } }
 </style>
 </head>
 <body>
 <!-- 건후네 껍데기 v4(2026-12-30) · v3: 홈 화면에 추가(앱 아이콘·주소창 없이) · v4: PC에서 iframe이 막히면(401) 구글 주소로 바로 엶
+     v5(2026-12-31): 앱이 뜨는 동안 흰 화면 대신 메뉴 틀을 바로 보여 주고, 그때 누른 메뉴는 앱이 뜨자마자 엶
      ① 구글 앱을 이 페이지 안(iframe)에 띄우면 'Google Apps Script 사용자가 만들었습니다' 줄이 나오지 않는다.
      ② 홈·하루·통계를 각각 띄워 둔 채 보이는 것만 바꾼다 → 화면 이동 때 구글 페이지를 다시 열지 않아 바로 바뀜.
         처음 화면이 뜨면 나머지 화면을 뒤에서 미리 띄워 둠. 앱 안 링크는 앱이 'nav'로 알려 옴, 다시 보여 줄 땐 'show'를 보냄.
      이 페이지는 아이 정보·키를 갖지 않는다. 주소 뒤의 ?v=…·#isbns=… 만 앱으로 넘긴다 -->
+<div id="sk"><header><b>건후네</b><span id="skT">여는 중…</span></header><div class="bar"></div>
+  <div class="c m">
+    <button data-h="scan"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 7V5a2 2 0 0 1 2-2h2"/><path d="M17 3h2a2 2 0 0 1 2 2v2"/><path d="M21 17v2a2 2 0 0 1-2 2h-2"/><path d="M7 21H5a2 2 0 0 1-2-2v-2"/><path d="M7 8v8"/><path d="M10.5 8v8"/><path d="M14 8v8"/><path d="M17 8v8"/></svg></i><span>책 스캔</span></button>
+    <button data-h="stats"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 3v18h18"/><path d="M8 17v-6"/><path d="M13 17V6"/><path d="M18 17v-4"/></svg></i><span>통계</span></button>
+    <button data-h="coach"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><path d="m16.2 7.8-2.1 6.3-6.3 2.1 2.1-6.3Z"/></svg></i><span>코칭</span></button>
+    <button data-h="reco"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2Z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7Z"/></svg></i><span>도서관</span></button>
+    <button data-h="tips"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M9 18h6"/><path d="M10 22h4"/><path d="M12 2a7 7 0 0 0-4 12.7c.6.5 1 1.3 1 2.1V18h6v-1.2c0-.8.4-1.6 1-2.1A7 7 0 0 0 12 2Z"/></svg></i><span>꿀팁</span></button>
+    <button data-h="claude" class="cl"><i><svg width="28" height="28" viewBox="0 0 24 24" fill="#d97757"><rect x="11" y="2.4000000000000004" width="2.2" height="9.6" rx="1.1" transform="rotate(0 12.1 12)"/><rect x="11" y="4.8" width="2.2" height="7.2" rx="1.1" transform="rotate(34 12.1 12)"/><rect x="11" y="2.4000000000000004" width="2.2" height="9.6" rx="1.1" transform="rotate(68 12.1 12)"/><rect x="11" y="4.8" width="2.2" height="7.2" rx="1.1" transform="rotate(90 12.1 12)"/><rect x="11" y="2.4000000000000004" width="2.2" height="9.6" rx="1.1" transform="rotate(124 12.1 12)"/><rect x="11" y="4.8" width="2.2" height="7.2" rx="1.1" transform="rotate(158 12.1 12)"/><rect x="11" y="2.4000000000000004" width="2.2" height="9.6" rx="1.1" transform="rotate(180 12.1 12)"/><rect x="11" y="4.8" width="2.2" height="7.2" rx="1.1" transform="rotate(214 12.1 12)"/><rect x="11" y="2.4000000000000004" width="2.2" height="9.6" rx="1.1" transform="rotate(248 12.1 12)"/><rect x="11" y="4.8" width="2.2" height="7.2" rx="1.1" transform="rotate(270 12.1 12)"/><rect x="11" y="2.4000000000000004" width="2.2" height="9.6" rx="1.1" transform="rotate(304 12.1 12)"/><rect x="11" y="4.8" width="2.2" height="7.2" rx="1.1" transform="rotate(338 12.1 12)"/><circle cx="12.1" cy="12" r="2.2"/></svg></i><span>Claude</span></button>
+    <button data-h="exam"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="8" y="2" width="8" height="4" rx="1"/><path d="M16 4h2a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2h2"/><path d="m9 14 2 2 4-4"/></svg></i><span>시험</span></button>
+    <button data-h="shelf"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 4h4v16H4Z"/><path d="M10 4h4v16h-4Z"/><path d="m16.5 5.2 3.8-1 3.2 15.5-3.9.9Z"/></svg></i><span>책장</span></button>
+    <button data-h="math"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><rect x="4" y="2" width="16" height="20" rx="2"/><path d="M8 6h8"/><path d="M8 11h.01"/><path d="M12 11h.01"/><path d="M16 11h.01"/><path d="M8 15h.01"/><path d="M12 15h.01"/><path d="M16 15v3"/><path d="M8 18.5h4"/></svg></i><span>수학</span></button>
+    <button data-h="set"><i><svg width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1Z"/></svg></i><span>설정</span></button>
+  </div>
+  <div class="c g"></div><div class="c g"></div><div class="c g"></div></div>
 <div id="tip">화면이 안 나오면 구글 로그인이 필요합니다. <a id="direct" target="_top">구글 주소로 바로 열기</a>(로그인 뒤 이 주소로 다시 오면 됩니다)</div>
 <script>
 const EXEC = 'https://script.google.com/macros/s/AKfycbyh9qmgMaYyYtA18YbDNgxhcak55UqAgCHeR2fl6-SgEvnyXE8buEkqS-p4Ts8IK1dT4g/exec';
@@ -49,6 +79,21 @@ const KEY = 'ghne-direct';
 const mem = (v) => { try { if (v === undefined) return +localStorage.getItem(KEY) || 0; if (v) localStorage.setItem(KEY, v); else localStorage.removeItem(KEY); } catch (e) { /* 저장 막힘 */ } return 0; };
 const direct = (qs) => location.replace(EXEC + (qs ? '?' + qs : '') + HASH);
 const giveUp = () => { if (up || !PC) return; mem(Date.now()); direct(first); };
+
+// 첫 화면 틀: 앱이 떴다고 알리면(ghne-ok) 걷음. 구글 로그인·오류 화면이면 알림이 안 오므로 페이지가 온 뒤 2.5초에 걷어 그 화면이 보이게
+const SK = document.getElementById('sk');
+let want = '';   // 뜨기 전에 누른 메뉴
+const skOff = () => SK.classList.remove('on');
+function skOn(kind) {
+  SK.classList.add('on'); SK.classList.toggle('no', kind !== 'home' || !!HASH);   // 다른 화면(기록·통계)으로 바로 열 때는 메뉴 없이 틀만
+  F[kind].el.addEventListener('load', () => setTimeout(skOff, 2500), { once: true });
+}
+SK.addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return;
+  want = want === b.dataset.h ? '' : b.dataset.h;   // 한 번 더 누르면 취소
+  SK.querySelectorAll('button').forEach((x) => x.classList.toggle('on', x.dataset.h === want));
+  document.getElementById('skT').textContent = want ? b.textContent.trim() + ' 여는 중…' : '여는 중…';
+});
 
 function make(kind, qs, hash) {
   const el = document.createElement('iframe');
@@ -80,6 +125,7 @@ function frameOf(w) {   // 알림을 보낸 앱 창이 어느 화면(iframe) 안
 function preloadSoon() {   // 지금 화면이 뜬 뒤 쉬는 동안 홈·하루·통계 중 아직 없는 화면을 하나씩 뒤에서 띄워 둠
   clearTimeout(preT);
   preT = setTimeout(() => {
+    if (matchMedia('(min-width:900px)').matches) return;   // 넓은 화면은 홈이 기록·통계를 안에 띄워 둠
     const k = ['home', 'day', 'stats'].find((x) => !F[x]);
     if (k) make(k, k === 'home' ? '' : 'v=' + k);
   }, 1500);
@@ -90,6 +136,7 @@ window.addEventListener('message', (e) => {
   if (e.data === 'ghne-ok') {
     up = true; mem(0); document.getElementById('tip').style.display = 'none';
     if (f) { f.win = e.source; if (f.pend) { e.source.postMessage(f.pend, '*'); f.pend = null; } }
+    if (want && f && f === F.home) { e.source.postMessage({ ghne: 'open', h: want }, '*'); want = ''; setTimeout(skOff, 250); } else if (!f || f.el.classList.contains('on')) skOff();
     preloadSoon();
     return;
   }
@@ -108,14 +155,14 @@ const first = clean(location.search.slice(1));
 history.replaceState({ ghne: 1, qs: first }, '', location.pathname + (first ? '?' + first : ''));   // #isbns는 지움(새로 고침해도 같은 책을 다시 넣지 않게)
 if (PC && Date.now() - mem() < 7 * 864e5) direct(first);
 else {
-  go(first, 'first');
+  go(first, 'first'); skOn(kindOf(first));
   if (PC) {
     F[kindOf(first)].el.addEventListener('load', () => setTimeout(giveUp, 4000), { once: true });   // 구글 페이지(오류 화면도)가 온 뒤 4초
     setTimeout(giveUp, 12000);
   }
 }
 // 로그인이 풀려 구글이 iframe 안 표시를 거부하면 빈 화면이 됨 → 8초 안에 앱이 '떴음'(ghne-ok)을 안 보내면 안내
-setTimeout(() => { if (!up) document.getElementById('tip').style.display = 'block'; }, 8000);
+setTimeout(() => { if (!up) { skOff(); document.getElementById('tip').style.display = 'block'; } }, 8000);
 // 홈 화면 앱(설치)용. 실패해도 그냥 웹으로 씀
 if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js').catch(() => {});
 </script>
