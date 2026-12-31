@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="robots" content="noindex">
-<title>바코드 연속 스캔 v20</title>
+<title>바코드 연속 스캔 v21</title>
 <style>
   :root { --ink:#111827; --sub:#6b7280; --pri:#2563eb; --ok:#15803d; }
   * { box-sizing:border-box; }
@@ -29,6 +29,7 @@
   #send { margin:8px 16px 12px; min-height:56px; border:0; border-radius:12px; background:var(--pri); color:#fff; font-size:18px; font-weight:700; }
   #send:disabled { background:#9ca3af; }
   #msg { color:var(--sub); font-size:13px; padding:0 16px; }
+  #close { z-index:6; position:absolute; left:10px; top:10px; display:none; background:rgba(0,0,0,.6); color:#fff; border:1px solid rgba(255,255,255,.6); border-radius:20px; padding:9px 16px; font-size:15px; font-weight:700; }
   #start { position:absolute; inset:0; display:flex; align-items:center; justify-content:center; }
   #sound { z-index:5; position:absolute; left:50%; bottom:10px; transform:translateX(-50%); background:rgba(0,0,0,.65); color:#fff; border:1px solid rgba(255,255,255,.6); border-radius:20px; padding:8px 14px; font-size:14px; white-space:nowrap; }
   #zoom { z-index:5; position:absolute; right:10px; top:10px; display:none; gap:6px; }
@@ -42,7 +43,7 @@
   <video id="v" playsinline muted></video>
   <canvas id="freeze"></canvas><div id="aim"></div><div id="flash"></div>
   <button id="sound">🔔 한 번 눌러 소리·진동 켜기(시험)</button>
-  <div id="zoom"></div>
+  <button id="close">‹ 닫기</button><div id="zoom"></div>
   <div id="start"><button id="startBtn">화면을 누르면 카메라가 켜집니다</button></div>
 </div>
 <div id="panel">
@@ -56,6 +57,9 @@
 const RET = new URLSearchParams(location.search).get('return') || '';
 const RET_OK = /^https:\/\/script\.google\.com\/(?:a\/[^/]+\/)?macros\/s\/[A-Za-z0-9_-]+\/(?:exec|dev)(?:\?[^#]*)?$/.test(RET)
   || /^https:\/\/ghne\.duckdns\.org\/(?:\?[^#]*)?$/.test(RET);   // 학습 앱(구글 주소 또는 v18: 껍데기 주소)으로만 돌려보냄
+// v21: 앱(껍데기 v6) 위에 띄웠으면 주소로 돌아가지 않고 책 번호를 바로 건넴
+const EMB = (() => { try { return window.parent !== window && window.parent.location.origin === location.origin; } catch (e) { return false; } })();
+const tell = (m) => { try { window.parent.postMessage(m, location.origin); } catch (e) {} };
 const KEY = 'geonhune-scan-list';
 let list = []; try { list = JSON.parse(localStorage.getItem(KEY) || '[]'); } catch (e) {}
 const $ = (id) => document.getElementById(id);
@@ -147,7 +151,13 @@ function render() {
 $('list').onclick = (e) => { const x = e.target.dataset.x; if (x) { list = list.filter((y) => y !== x); save(); return; }
   const li = e.target.closest('li'); if (li) { const i = li.dataset.i; OPEN[i] = !OPEN[i]; li.classList.toggle('open', OPEN[i]); } };   // 줄을 누르면 긴 제목을 아랫줄에 모두
 $('clear').onclick = () => { if (confirm('담은 목록을 모두 지울까요?')) { list = []; save(); } };
+$('close').onclick = (e) => { e.stopPropagation(); tell({ ghne: 'scan-close' }); };
+if (EMB) { $('close').style.display = 'block'; tell({ ghne: 'scan-hi', v: 21 }); }
 $('send').onclick = () => {
+  if (EMB) {   // 앱이 받으면 껍데기가 이 화면을 닫고 목록을 비움. 못 받으면 껍데기가 예전 방식으로 다시 보냄
+    $('send').disabled = true; $('send').textContent = '보내는 중…'; stopCam();
+    tell({ ghne: 'isbns', isbns: list }); return;
+  }
   const url = RET + '#isbns=' + list.join(',');
   list = []; save();
   location.href = url;
@@ -185,7 +195,7 @@ function tone(f, t0, d) { const o = ctx.createOscillator(), g = ctx.createGain()
 let lastSnd = '';
 function beep() {
   let snd = '없음';
-  if (au) { try { au.currentTime = 0; const p = au.play(); snd = '재생'; if (p && p.catch) p.catch((e) => { lastSnd = '막힘(' + e.name + ')'; }); } catch (e) { snd = '오류'; } }
+  if (au) { try { au.currentTime = 0; const p = au.play(); snd = '재생'; if (p && p.catch) p.catch((e) => { lastSnd = '막힘(' + e.name + ')'; $('sound').textContent = '🔔 한 번 눌러 소리·진동 켜기(시험)'; }); } catch (e) { snd = '오류'; } }
   else if (ctx) { try { if (ctx.state === 'suspended') ctx.resume(); tone(1175, 0, 0.25); tone(1568, 0.07, 0.6); snd = 'WebAudio ' + ctx.state; } catch (e) { snd = '오류'; } }
   $('flash').style.display = 'block'; setTimeout(() => $('flash').style.display = 'none', 250);
   return snd;
@@ -219,26 +229,28 @@ async function camBlip() {   // 판독 없이 카메라만 잠깐 켰다 끔(화
   try { const s = await openStream(); await sleep(200); s.getTracks().forEach((t) => t.stop()); }
   catch (e) {}
 }
+// 앱 위에 띄운 때는 껍데기 창으로 진동(이 창은 아직 한 번도 안 눌러 크롬이 막을 수 있음)
+const vib = navigator.vibrate ? (p) => { if (EMB) try { if (window.parent.navigator.vibrate(p)) return true; } catch (e) {} return navigator.vibrate(p); } : null;
 async function buzz() {
-  if (!navigator.vibrate) return '이 폰(브라우저)은 진동을 지원하지 않음';
+  if (!vib) return '이 폰(브라우저)은 진동을 지원하지 않음';
   if (pausing) { vibMore = true; return '앞 진동 뒤에 이어서'; }   // v11: 건너뛰지 않고 이어서 한 번 더
   pausing = true; vibN++;
   const cam = !!stream, two = cam && VMODE === 'safe';
   try {
     const t0 = Date.now();
     if (cam) { freeze(); stopCam(); await sleep(VWAIT); }   // 카메라가 다 꺼진 뒤 진동
-    navigator.vibrate(0);   // v11: 앞 진동 상태를 먼저 지움
+    vib(0);   // v11: 앞 진동 상태를 먼저 지움
     let ok;
     if (two) {
-      ok = navigator.vibrate(200);           // ① '드' (S22는 이것이 매번 옴)
+      ok = vib(200);           // ① '드' (S22는 이것이 매번 옴)
       await sleep(300);
       await camBlip();                      // 폰의 카메라 상태를 한 번 바꿈
       await sleep(VWAIT);
-      navigator.vibrate(0);
-      ok = navigator.vibrate([140, 100, 140]) || ok;   // ② '드드' (대비)
+      vib(0);
+      ok = vib([140, 100, 140]) || ok;   // ② '드드' (대비)
       await sleep(430);
     } else {
-      ok = navigator.vibrate([150, 110, 150]);   // v13: 짧게 두 번(드-드)
+      ok = vib([150, 110, 150]);   // v13: 짧게 두 번(드-드)
       await sleep(480);   // 두 번 진동이 끝난 뒤 카메라를 다시 켬
     }
     VLOG.push(new Date().toTimeString().slice(3, 8) + ' ' + (ok ? '보냄' : '막힘') + (cam ? ' 멈춤' + (Date.now() - t0) + 'ms' : ' 카메라없음') + (two ? ' 2번' : ''));
@@ -256,6 +268,8 @@ $('sound').onclick = async (e) => {
   const vib = VIB ? await buzz() : '꺼 둠(📳 버튼)';
   setTimeout(() => { $('msg').textContent = `소리: ${lastSnd || snd} · 진동: ${vib} · 소리가 작으면 음량 버튼(미디어 음량)을 올려 주세요. 진동이 안 오면 폰 설정 > 소리 및 진동 > 진동 세기 > 미디어를 올려 보세요`; }, 300);
 };
+// 앱 위에 띄운 때는 앱에서 이미 화면을 눌렀으므로 따로 누르지 않아도 소리가 남(막히면 다시 안내)
+if (EMB) try { if (window.parent.navigator.userActivation.hasBeenActive) { arm(); $('sound').textContent = '🔔 시험'; } } catch (e) {}
 let lastCode = '', lastAt = 0;
 function got(raw) {
   const isbn = validIsbn(raw);

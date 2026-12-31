@@ -16,6 +16,7 @@
   html, body { margin:0; height:100%; background:#fff; overflow:hidden; }
   iframe.f { position:fixed; inset:0; width:100%; height:100%; border:0; visibility:hidden; pointer-events:none; }
   iframe.f.on { visibility:visible; pointer-events:auto; z-index:1; }
+  #scan { position:fixed; inset:0; width:100%; height:100%; border:0; z-index:5; background:#000; }
   #tip { position:fixed; left:0; right:0; bottom:0; padding:10px 14px; font:14px/1.4 system-ui,"Malgun Gothic",sans-serif; background:#fef3c7; color:#92400e; display:none; z-index:2; }
   #tip a { color:#1d4ed8; }
   /* 첫 화면 틀(v5): 앱이 뜨기 전에 바로 보이는 메뉴. 아이 정보는 없음 */
@@ -36,8 +37,9 @@
 </style>
 </head>
 <body>
-<!-- 건후네 껍데기 v4(2026-12-30) · v3: 홈 화면에 추가(앱 아이콘·주소창 없이) · v4: PC에서 iframe이 막히면(401) 구글 주소로 바로 엶
+<!-- 건후네 껍데기 v6(2026-12-31) · v3: 홈 화면에 추가(앱 아이콘·주소창 없이) · v4: PC에서 iframe이 막히면(401) 구글 주소로 바로 엶
      v5(2026-12-31): 앱이 뜨는 동안 흰 화면 대신 메뉴 틀을 바로 보여 주고, 그때 누른 메뉴는 앱이 뜨자마자 엶
+     v6(2026-12-31): 스캐너를 앱 위에 띄움 → 스캔을 마치면 앱을 다시 열지 않고 바로 저장. 스캐너를 그냥 닫아도 담은 책을 저장할지 물음
      ① 구글 앱을 이 페이지 안(iframe)에 띄우면 'Google Apps Script 사용자가 만들었습니다' 줄이 나오지 않는다.
      ② 홈·하루·통계를 각각 띄워 둔 채 보이는 것만 바꾼다 → 화면 이동 때 구글 페이지를 다시 열지 않아 바로 바뀜.
         처음 화면이 뜨면 나머지 화면을 뒤에서 미리 띄워 둠. 앱 안 링크는 앱이 'nav'로 알려 옴, 다시 보여 줄 땐 'show'를 보냄.
@@ -102,7 +104,9 @@ function make(kind, qs, hash) {
   document.body.appendChild(el);
   return (F[kind] = { el, win: null, pend: null, at: Date.now(), day: today() });
 }
+let cur = '';
 function go(qs, via) {   // via: first(처음) · link(앱 안 링크) · back(뒤로)
+  cur = qs;
   const kind = kindOf(qs);
   let f = F[kind];
   if (f && (kind === 'print' || f.day !== today() || Date.now() - f.at > OLD)) { f.el.remove(); delete F[kind]; f = null; }
@@ -135,12 +139,15 @@ window.addEventListener('message', (e) => {
   const f = frameOf(e.source);
   if (e.data === 'ghne-ok') {
     up = true; mem(0); document.getElementById('tip').style.display = 'none';
+    try { e.source.postMessage({ ghne: 'hi', v: 6 }, '*'); } catch (er) { /* 알림 실패: 예전 방식으로 씀 */ }
     if (f) { f.win = e.source; if (f.pend) { e.source.postMessage(f.pend, '*'); f.pend = null; } }
     if (want && f && f === F.home) { e.source.postMessage({ ghne: 'open', h: want }, '*'); want = ''; setTimeout(skOff, 250); } else if (!f || f.el.classList.contains('on')) skOff();
     preloadSoon();
     return;
   }
   const d = e.data || {};
+  if (d.ghne === 'scan' && typeof d.url === 'string' && f) { openScan(d.url, f); return; }
+  if (d.ghne === 'scan-ok') { const w = SENT[d.id]; if (w) { delete SENT[d.id]; clearTimeout(w.t); w.done(); } return; }
   if (d.ghne === 'nav' && typeof d.url === 'string') {
     let u; try { u = new URL(d.url); } catch (er) { return; }
     if (u.origin !== location.origin) return;
@@ -149,7 +156,48 @@ window.addEventListener('message', (e) => {
     go(qs, 'link');
   }
 });
-window.addEventListener('popstate', (e) => { const st = e.state; if (st && st.ghne) go(st.qs, 'back'); });
+window.addEventListener('popstate', (e) => { if (scan) { endScan(); return; } const st = e.state; if (st && st.ghne) go(st.qs, 'back'); });
+
+// ---------- 앱 위에 띄우는 스캐너(v6) ----------
+// 스캐너(scan.html, 같은 주소) → 껍데기 → 앱 순서로 책 번호만 건넴. 앱이 '받았다'(scan-ok)고 하면 스캐너 목록을 비움
+const LKEY = 'geonhune-scan-list', SENT = {};
+let scan = null, sentN = 0;   // scan: { el, from(부른 화면), url, hi(새 스캐너 확인), sending }
+const scanList = () => { try { const a = JSON.parse(localStorage.getItem(LKEY) || '[]'); return Array.isArray(a) ? a.filter((x) => /^97[89]\d{10}$/.test(x)) : []; } catch (e) { return []; } };
+const scanClear = () => { try { localStorage.removeItem(LKEY); } catch (e) { /* 저장 막힘 */ } };
+function openScan(url, from) {
+  let u; try { u = new URL(url); } catch (e) { return; }
+  if (u.origin !== location.origin || !/\/scan[\w-]*\.html$/.test(u.pathname) || scan) return;
+  const el = document.createElement('iframe'); el.id = 'scan'; el.title = '바코드 스캔'; el.allow = 'camera; autoplay';
+  const me = scan = { el, from, url: u.href, hi: false, sending: false };
+  // 옛 스캐너(v20까지)는 여기서 못 씀 → 예전처럼 그 페이지로 감
+  const old = () => { if (scan === me && !me.hi) { scan = null; location.replace(me.url); } };
+  el.addEventListener('load', () => setTimeout(old, 1500), { once: true }); setTimeout(old, 12000);
+  el.src = u.href; document.body.appendChild(el);
+  history.pushState({ ghne: 1, qs: cur, scan: 1 }, '', location.href);
+}
+function endScan() {   // 뒤로가기(또는 다 보낸 뒤): 스캐너를 닫음(카메라도 꺼짐)
+  const me = scan; scan = null; me.el.remove();
+  try { me.from.el.focus(); } catch (e) { /* 초점 */ }
+  const L = me.sending ? [] : scanList();   // 보내는 중이거나 다 보냈으면 묻지 않음
+  if (L.length && confirm('스캔한 책 ' + L.length + '권을 저장할까요?\n[취소]를 누르면 스캐너에 그대로 남아 있습니다.')) deliver(L, me.from, scanClear);
+}
+function deliver(L, from, done) {
+  const id = 's' + Date.now().toString(36) + (++sentN);
+  // 앱이 4초 안에 받았다고 답하지 않으면 예전 방식(주소 뒤 #isbns=)으로 앱을 새로 열어 넘김
+  SENT[id] = { done, t: setTimeout(() => {
+    delete SENT[id]; scanClear();
+    const same = location.search === '?v=day';
+    location.replace(location.pathname + '?v=day#isbns=' + L.join(',')); if (same) location.reload();   // 같은 주소면 # 뒤만 바뀌므로 새로 고침까지
+  }, 4000) };
+  if (from.win) from.win.postMessage({ ghne: 'scanned', id, isbns: L }, '*');
+}
+window.addEventListener('message', (e) => {
+  if (!scan || e.origin !== location.origin || e.source !== scan.el.contentWindow) return;
+  const d = e.data || {}, me = scan;
+  if (d.ghne === 'scan-hi') { me.hi = true; try { me.el.focus(); } catch (er) { /* 초점 */ } }
+  if (d.ghne === 'scan-close') history.back();
+  if (d.ghne === 'isbns' && Array.isArray(d.isbns) && !me.sending) { me.sending = true; deliver(d.isbns.filter((x) => /^97[89]\d{10}$/.test(x)), me.from, () => { scanClear(); if (scan === me) history.back(); }); }
+});
 
 const first = clean(location.search.slice(1));
 history.replaceState({ ghne: 1, qs: first }, '', location.pathname + (first ? '?' + first : ''));   // #isbns는 지움(새로 고침해도 같은 책을 다시 넣지 않게)
